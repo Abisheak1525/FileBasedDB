@@ -1,0 +1,8 @@
+TABLE employee
+PK id
+FK dept_id department id
+TABLE department
+PK id
+FK company_id company id
+TABLE company
+PK id

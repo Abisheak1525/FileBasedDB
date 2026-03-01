@@ -1,0 +1,3 @@
+employee>id:int;name:string;salary:int;dept_id:int
+department>id:int;name:string;company_id:int;
+company>id:int;name:string;location:string;
