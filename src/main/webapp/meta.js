@@ -1,28 +1,37 @@
 /////////////////////////////////////////////////// META STATE /////////////////////////////////////////////////
 let currentMetaTable = null;
-let modalMode = null; 
+let modalMode = null;
+
+const COLUMN_TYPES = ["int", "string"];
 
 /////////////////////////////////////////////////// LOAD LEFT-SIDE TABLE LIST /////////////////////////////////////////////////
 
-function loadMetaPageTables() {
-    fetch("/engine-1.0.0/tables")
-        .then(res => res.json())
+// Rebuilds the table list and selects `selectName` (or the first table).
+function loadMetaPageTables(selectName) {
+    fetchJson("tables")
         .then(tables => {
             const list = document.getElementById("meta-page-tableList");
             list.innerHTML = "";
 
-            if (!tables.length) return;
+            if (!tables.length) {
+                currentMetaTable = null;
+                document.querySelector(".meta-page-table-metadata").innerHTML = "";
+                return;
+            }
 
-            tables.forEach((table, index) => {
+            const wanted = tables.includes(selectName) ? selectName : tables[0];
+
+            tables.forEach(table => {
                 const btn = document.createElement("button");
                 btn.textContent = table;
                 btn.className = "meta-item";
                 btn.onclick = () => selectTableMetaData(table, btn);
                 list.appendChild(btn);
 
-                if (index === 0) selectTableMetaData(table, btn);
+                if (table === wanted) selectTableMetaData(table, btn);
             });
-        });
+        })
+        .catch(err => alert("Could not load tables: " + err.message));
 }
 
 /////////////////////////////////////////////////// LOAD METADATA /////////////////////////////////////////////////
@@ -30,11 +39,15 @@ function loadMetaPageTables() {
 function selectTableMetaData(tableName, btn) {
     currentMetaTable = tableName;
     document.querySelectorAll(".meta-item").forEach(b => b.classList.remove("active"));
-    btn.classList.add("active");
+    if (btn) btn.classList.add("active");
 
-    fetch(`/engine-1.0.0/metadata?table=${tableName}`)
-        .then(res => res.json())
-        .then(data => renderMetaTable(data, tableName));
+    fetchJson(`metadata?table=${encodeURIComponent(tableName)}`)
+        .then(data => renderMetaTable(data, tableName))
+        .catch(err => alert("Could not load metadata: " + err.message));
+}
+
+function reloadCurrentMetaTable() {
+    loadMetaPageTables(currentMetaTable);
 }
 
 /////////////////////////////////////////////////// RENDER META TABLE /////////////////////////////////////////////////
@@ -61,22 +74,24 @@ function renderMetaTable(data, tableName) {
 
     const handleTableRename = () => {
         const newName = input.value.trim();
+        input.classList.add("hidden");
+        titleText.classList.remove("hidden");
+
         if (!newName || newName === tableName) {
-            input.classList.add("hidden");
-            titleText.classList.remove("hidden");
+            input.value = tableName;
             return;
         }
 
-        fetch("/engine-1.0.0/metadata/renameTable", {
+        fetchJson("metadata/renameTable", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ oldTable: tableName, newTable: newName })
         })
-        .then(res => {
-            if (!res.ok) throw new Error();
-            loadMetaPageTables();
-        })
-        .catch(() => alert("Failed to rename table"));
+        .then(() => refreshAllTableLists(newName))
+        .catch(err => {
+            input.value = tableName;
+            alert("Rename failed: " + err.message);
+        });
     };
 
     titleText.onclick = () => {
@@ -85,7 +100,10 @@ function renderMetaTable(data, tableName) {
         input.focus();
     };
 
-    input.onkeydown = (e) => { if (e.key === "Enter") input.blur(); };
+    input.onkeydown = (e) => {
+        if (e.key === "Enter") input.blur();
+        if (e.key === "Escape") { input.value = tableName; input.blur(); }
+    };
     input.onblur = handleTableRename;
 
     // --- COLUMNS TABLE SECTION ---
@@ -104,13 +122,13 @@ function renderMetaTable(data, tableName) {
 
     const tbody = document.createElement("tbody");
 
-    data.columns.forEach(col => {
+    (data.columns || []).forEach(col => {
         const tr = document.createElement("tr");
         if (col.name === data.pk) tr.className = "pk-row";
 
         // --- COLUMN NAME CELL (DIRECT EDIT) ---
         const tdCol = document.createElement("td");
-        
+
         const editInput = document.createElement("input");
         editInput.type = "text";
         editInput.value = col.name;
@@ -121,39 +139,39 @@ function renderMetaTable(data, tableName) {
 
         const handleColumnRename = () => {
             const newName = editInput.value.trim();
-            
+
             // If empty or no change, revert to original
             if (!newName || newName === col.name) {
                 editInput.value = col.name;
                 return;
-        }
+            }
 
-            fetch("/engine-1.0.0/metadata/renameColumn", {
+            fetchJson("metadata/renameColumn", {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ 
-                    table: tableName, 
-                    oldColumn: col.name, 
-                    newColumn: newName 
+                body: JSON.stringify({
+                    table: tableName,
+                    oldColumn: col.name,
+                    newColumn: newName
                 })
             })
-            .then(res => {
-                if (!res.ok) throw new Error();
+            .then(() => {
                 // Refresh to update the internal state with the new name
-                selectTableMetaData(tableName, document.querySelector(".meta-item.active"));
+                reloadCurrentMetaTable();
+                if (typeof loadAllColumns === "function") loadAllColumns();
             })
-            .catch(() => {
-                alert("Rename failed");
+            .catch(err => {
                 editInput.value = col.name; // Revert on error
+                alert("Rename failed: " + err.message);
             });
         };
 
         // Save on Enter
-        editInput.onkeydown = (e) => { 
-            if (e.key === "Enter") editInput.blur(); 
-            if (e.key === "Escape") { 
-                editInput.value = col.name; 
-                editInput.blur(); 
+        editInput.onkeydown = (e) => {
+            if (e.key === "Enter") editInput.blur();
+            if (e.key === "Escape") {
+                editInput.value = col.name;
+                editInput.blur();
             }
         };
 
@@ -184,9 +202,14 @@ function renderMetaTable(data, tableName) {
         rmBtn.textContent = "Remove";
         rmBtn.onclick = () => {
             if (col.name === data.pk) return alert("Cannot remove Primary Key");
-            if (!confirm(`Remove column ${col.name}?`)) return;
-            fetch(`/engine-1.0.0/metadata/removeColumn?table=${tableName}&column=${col.name}`, { method: "DELETE" })
-                .then(res => { if (res.ok) selectTableMetaData(tableName, document.querySelector(".meta-item.active")); });
+            if (!confirm(`Remove column ${col.name}? Its values are deleted from every row.`)) return;
+            const url = `metadata/removeColumn?table=${encodeURIComponent(tableName)}&column=${encodeURIComponent(col.name)}`;
+            fetchJson(url, { method: "DELETE" })
+                .then(() => {
+                    reloadCurrentMetaTable();
+                    if (typeof loadAllColumns === "function") loadAllColumns();
+                })
+                .catch(err => alert("Remove failed: " + err.message));
         };
         tdRemove.appendChild(rmBtn);
 
@@ -207,10 +230,10 @@ function renderMetaTable(data, tableName) {
     rmTableBtn.className = "remove-table-metapage";
     rmTableBtn.textContent = "Remove Table";
     rmTableBtn.onclick = () => {
-        if (confirm(`Delete table ${tableName}?`)) {
-            fetch(`/engine-1.0.0/metadata/removeTable?table=${tableName}`, { method: "DELETE" })
-                .then(res => { if (res.ok) loadMetaPageTables(); });
-        }
+        if (!confirm(`Delete table ${tableName} and all of its data?`)) return;
+        fetchJson(`metadata/removeTable?table=${encodeURIComponent(tableName)}`, { method: "DELETE" })
+            .then(() => refreshAllTableLists())
+            .catch(err => alert("Delete failed: " + err.message));
     };
 
     addTd.append(addBtn, rmTableBtn);
@@ -222,76 +245,82 @@ function renderMetaTable(data, tableName) {
 
 /////////////////////////////////////////////////// MODALS /////////////////////////////////////////////////
 
-document.getElementById("addTableBtn").addEventListener("click", () => {
-    modalMode = "ADD_TABLE";
-    const modal = document.getElementById("insertModal");
-    const form = document.getElementById("insertForm");
+// A <select> with the supported column types.
+function typeSelectHtml(id) {
+    const options = COLUMN_TYPES.map(t => `<option value="${t}">${t}</option>`).join("");
+    return `<select id="${id}">${options}</select>`;
+}
+
+function openMetaModal(title, formHtml) {
+    document.getElementById("insertTitle").textContent = title;
+    document.getElementById("insertForm").innerHTML = formHtml;
     document.getElementById("insertSubmit").hidden = false;
     document.getElementById("insertRowSubmit").hidden = true;
+    document.getElementById("insertModal").classList.remove("hidden");
+}
 
-    form.innerHTML = `
+document.getElementById("addTableBtn").addEventListener("click", () => {
+    modalMode = "ADD_TABLE";
+
+    openMetaModal("Add Table", `
         <input id="newTableName" placeholder="Table name"><br>
-        <input id="newTablePk" placeholder="Primary key"><br>
-        <input id="newTablePkType" placeholder="Data Type">
-    `;
-    
-    modal.classList.remove("hidden");
+        <input id="newTablePk" placeholder="Primary key column"><br>
+        <label>Primary key type ${typeSelectHtml("newTablePkType")}</label>
+    `);
 
     document.getElementById("insertSubmit").onclick = () => {
         const table = document.getElementById("newTableName").value.trim();
         const primaryKey = document.getElementById("newTablePk").value.trim();
-        const dataType = document.getElementById("newTablePkType").value.trim();
+        const dataType = document.getElementById("newTablePkType").value;
 
         if (!table || !primaryKey || !dataType) return alert("All fields required");
 
-        fetch("/engine-1.0.0/metadata/newtable", {
+        fetchJson("metadata/newtable", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ table, primaryKey, dataType })
-        }).then(res => {
-            if (res.ok) {
-                modal.classList.add("hidden");
-                loadMetaPageTables();
-            }
-        });
+        })
+        .then(() => {
+            closeInsertModal();
+            refreshAllTableLists(table);
+        })
+        .catch(err => alert("Create table failed: " + err.message));
     };
 });
 
 function openAddColumnModal(tableName) {
     modalMode = "ADD_COLUMN";
-    const modal = document.getElementById("insertModal");
-    const form = document.getElementById("insertForm");
-    document.getElementById("insertSubmit").hidden = false;
-    document.getElementById("insertRowSubmit").hidden = true;
 
-    form.innerHTML = `
+    openMetaModal(`Add Column to ${tableName}`, `
         <input id="newColName" placeholder="Column name"><br>
-        <input id="newColType" placeholder="Data type"><br>
+        <label>Type ${typeSelectHtml("newColType")}</label><br>
         <input id="newColRefT" placeholder="Reference table (optional)"><br>
         <input id="newColRefC" placeholder="Reference column (optional)">
-    `;
-    modal.classList.remove("hidden");
+    `);
 
     document.getElementById("insertSubmit").onclick = () => {
         const payload = {
             table: tableName,
             column: document.getElementById("newColName").value.trim(),
-            type: document.getElementById("newColType").value.trim(),
+            type: document.getElementById("newColType").value,
             refTable: document.getElementById("newColRefT").value.trim(),
             refColumn: document.getElementById("newColRefC").value.trim()
         };
 
-        fetch("/engine-1.0.0/metadata/column", {
+        if (!payload.column) return alert("Column name required");
+
+        fetchJson("metadata/column", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload)
-        }).then(res => {
-            if (res.ok) {
-                modal.classList.add("hidden");
-                selectTableMetaData(tableName, document.querySelector(".meta-item.active"));
-            }
-        });
+        })
+        .then(() => {
+            closeInsertModal();
+            reloadCurrentMetaTable();
+            if (typeof loadAllColumns === "function") loadAllColumns();
+        })
+        .catch(err => alert("Add column failed: " + err.message));
     };
 }
 
-document.addEventListener("DOMContentLoaded", loadMetaPageTables);
+document.addEventListener("DOMContentLoaded", () => loadMetaPageTables());

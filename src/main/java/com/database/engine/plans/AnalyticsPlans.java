@@ -1,6 +1,5 @@
 package com.database.engine.plans;
 
-import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,10 +44,7 @@ public class AnalyticsPlans {
 
     private static JoinStage autoJoin(Database db, String... tables) throws IOException {
 
-        ConstraintMetaManager meta =
-            new ConstraintMetaManager(
-                new File("MyDatabase/metadata/constraints.meta")
-            );
+        ConstraintMetaManager meta = db.getConstraintMeta();
 
         return AutoJoinBuilder.build(
             db,
@@ -73,7 +69,8 @@ public class AnalyticsPlans {
                 new AggregateStage(List.of(
                     new AggregateSpec(
                         AggregateSpec.Type.MAX,
-                        "employee.salary"
+                        "employee.salary",
+                        "MAX"
                     )
                 ))
             )
@@ -105,7 +102,8 @@ public class AnalyticsPlans {
                 new AggregateStage(List.of(
                     new AggregateSpec(
                         AggregateSpec.Type.AVG,
-                        "employee.salary"
+                        "employee.salary",
+                        "AVG"
                     )
                 ))
             )
@@ -149,7 +147,8 @@ public class AnalyticsPlans {
                 new AggregateStage(List.of(
                     new AggregateSpec(
                         AggregateSpec.Type.SUM,
-                        "employee.salary"
+                        "employee.salary",
+                        "SUM"
                     )
                 ))
             )
@@ -184,7 +183,8 @@ public class AnalyticsPlans {
                 new AggregateStage(List.of(
                     new AggregateSpec(
                         AggregateSpec.Type.SUM,
-                        "employee.salary"
+                        "employee.salary",
+                        "SUM"
                     )
                 ))
             )
@@ -223,7 +223,8 @@ public class AnalyticsPlans {
                 new AggregateStage(List.of(
                     new AggregateSpec(
                         AggregateSpec.Type.SUM,
-                        "employee.salary"
+                        "employee.salary",
+                        "SUM"
                     )
                 ))
             )

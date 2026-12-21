@@ -1,3 +1,28 @@
+///////////////////////////////////////////////// SHARED ///////////////////////////////////////////////////////
+
+// fetch() wrapper shared by report.js, data.js and meta.js: resolves with the
+// parsed JSON body, rejects with an Error carrying the server's message.
+function fetchJson(url, options) {
+    return fetch(url, options).then(res =>
+        res.text().then(text => {
+            let body = null;
+            try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
+            if (!res.ok || (body && body.error)) {
+                const message = body && body.error ? body.error : `Request failed (HTTP ${res.status})`;
+                throw new Error(message);
+            }
+            return body;
+        })
+    );
+}
+
+// Reloads every table list (Report selects, Data tab, Meta tab) after a schema change.
+function refreshAllTableLists(selectMetaTable) {
+    if (typeof loadTables === "function") loadTables();
+    if (typeof loadDataPageTables === "function") loadDataPageTables();
+    if (typeof loadMetaPageTables === "function") loadMetaPageTables(selectMetaTable);
+}
+
 ///////////////////////////////////////////////// MAIN ///////////////////////////////////////////////////////
 let reportPage = 1;
 const reportRowsPerPage = 15;
@@ -52,21 +77,17 @@ function applyFilters() {
         return;
     }
 
-    fetch("/engine-1.0.0/query", {
+    fetchJson("query", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(query)
     })
-    .then(res => res.json())
     .then(data => {
-        if (data.error) {
-            alert(data.error);
-            return;
-        }
         fullReportResult = data;
         reportPage = 1;
         renderReportPage();
-    });
+    })
+    .catch(err => alert("Query failed: " + err.message));
 }
 
 // function renderMeta(meta) {
@@ -235,13 +256,18 @@ document.addEventListener("change", e => {
 });
 
 function loadTables() {
-    fetch("tables")
-        .then(r => r.json())
+    fetchJson("tables")
         .then(tables => {
             cachedTables = tables;
             document.querySelectorAll("#table-blocks select")
-                .forEach(sel => populateTableSelect(sel, tables));
-        });
+                .forEach(sel => {
+                    const prev = sel.value;
+                    populateTableSelect(sel, tables);
+                    if (prev && tables.includes(prev)) sel.value = prev;
+                });
+            loadAllColumns();
+        })
+        .catch(err => alert("Could not load tables: " + err.message));
 }
 
 function populateTableSelect(select, tables) {
@@ -250,7 +276,6 @@ function populateTableSelect(select, tables) {
     const def = document.createElement("option");
     def.textContent = "Select table";
     def.value = "";
-    // def.disabled = true;
     def.selected = true;
     select.appendChild(def);
 
@@ -297,7 +322,7 @@ function loadAllColumns() {
     if (!tables.length) return;
 
     Promise.all(
-        tables.map(t => fetch(`schema?table=${t}`).then(r => r.json()))
+        tables.map(t => fetchJson(`schema?table=${encodeURIComponent(t)}`))
     ).then(results => {
         cachedColumns = [];
 
@@ -313,14 +338,14 @@ function loadAllColumns() {
         populateMeasureRows();
         populateDimensionRows(cachedColumns);
         populateFilterRows();
-    });
+    })
+    .catch(err => alert("Could not load columns: " + err.message));
 }
 
 function populateAggSelect(select) {
     select.innerHTML = "";
     const def = document.createElement("option");
     def.textContent = "Select aggregate";
-    // def.disabled = true;
     def.selected = true;
     select.appendChild(def);
 
@@ -337,7 +362,6 @@ function populateMeasureColumnSelect(select, columns) {
     const def = document.createElement("option");
     def.textContent = "Select column";
     def.value = "";
-    // def.disabled = true;
     def.selected = true;
     select.appendChild(def);
 
@@ -461,8 +485,7 @@ function populateFilterColumn(select, query) {
     select.innerHTML = "";
     const def = document.createElement("option");
     def.textContent = "Select column";
-    def.value="";
-    // def.disabled = true;
+    def.value = "";
     def.selected = true;
     select.appendChild(def);
 
@@ -568,11 +591,11 @@ function renderReportPagination() {
     pagination.innerHTML = "";
 
     const totalRows = fullReportResult.rows.length;
-    const totalPages = Math.ceil(totalRows / reportRowsPerPage);
+    const totalPages = Math.max(1, Math.ceil(totalRows / reportRowsPerPage));
 
     const prev = document.createElement("button");
     prev.textContent = "Prev";
-    prev.disabled = reportPage === 1;
+    prev.disabled = reportPage <= 1;
     prev.onclick = () => {
         reportPage--;
         renderReportPage();
@@ -580,7 +603,7 @@ function renderReportPagination() {
 
     const next = document.createElement("button");
     next.textContent = "Next";
-    next.disabled = reportPage === totalPages;
+    next.disabled = reportPage >= totalPages;
     next.onclick = () => {
         reportPage++;
         renderReportPage();
@@ -595,6 +618,8 @@ function renderReportPagination() {
 ///////////////////////////////////////////////// INIT //////////////////////////////////////////////////////
 
 document.addEventListener("DOMContentLoaded", () => {
+    // all buttons are type="button"; never let Enter submit (and reload) the page
+    document.getElementById("report-form").addEventListener("submit", e => e.preventDefault());
     loadTables();
     document.querySelectorAll("#measure-blocks .table-row")
         .forEach(row => populateAggSelect(row.querySelector("select")));

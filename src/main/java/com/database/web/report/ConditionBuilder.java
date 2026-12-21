@@ -25,7 +25,7 @@ public class ConditionBuilder {
                 current = buildSingle(f, db, schema);
             } catch (IllegalArgumentException e) {
                 throw new IllegalArgumentException(
-                        "Invalid WHERE filter: " + f, e);
+                        "Invalid " + f.getScope() + " filter on " + f.getColumn() + ": " + e.getMessage(), e);
             }
 
             if (current == null)
@@ -41,7 +41,19 @@ public class ConditionBuilder {
         return result;
     }
 
+    private static double number(String col, String val) {
+        try {
+            return Double.parseDouble(val == null ? "" : val.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Filter on " + col + " needs a number, got: " + val);
+        }
+    }
+
     private static Condition buildSingle(FilterDTO f, Database db, List<String> schema) {
+
+        if (f.getColumn() == null || f.getOperator() == null) {
+            throw new IllegalArgumentException("Each filter needs a column and an operator");
+        }
 
         if (f.getScope() == FilterScope.HAVING &&
                 !schema.contains(f.getColumn())) {
@@ -62,16 +74,16 @@ public class ConditionBuilder {
                 db.queries().like(col, val, schema);
 
             case GT ->
-                db.queries().greaterThan(col, Integer.parseInt(val), schema);
+                db.queries().greaterThan(col, number(col, val), schema);
 
             case LT ->
-                db.queries().lessThan(col, Integer.parseInt(val), schema);
+                db.queries().lessThan(col, number(col, val), schema);
 
             case GTE ->
-                db.queries().greaterThanEquals(col, Integer.parseInt(val), schema);
+                db.queries().greaterThanEquals(col, number(col, val), schema);
             
             case LTE ->
-                db.queries().lessThanEquals(col, Integer.parseInt(val), schema);
+                db.queries().lessThanEquals(col, number(col, val), schema);
             
             case SW ->
                 db.queries().startsWith(col, val, schema);

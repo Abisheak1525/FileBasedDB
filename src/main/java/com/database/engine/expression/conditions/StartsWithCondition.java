@@ -15,6 +15,7 @@ public class StartsWithCondition implements Condition {
 
     @Override
     public boolean matches(Row row) {
-        return row.get(columnIndex).startsWith(value);
+        String v = row.get(columnIndex);
+        return v != null && v.startsWith(value);
     }
 }

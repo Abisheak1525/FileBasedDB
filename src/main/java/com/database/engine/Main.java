@@ -25,6 +25,7 @@ import com.database.engine.stage.JoinStage;
 import com.database.engine.stage.OrderByStage;
 import com.database.engine.stage.ProjectionStage;
 import com.database.engine.stage.WhereStage;
+import com.database.engine.util.DatabaseConfig;
 import com.database.engine.util.TablePrinter;
 
 public class Main {
@@ -33,7 +34,7 @@ public class Main {
 
         try (Scanner sc = new Scanner(System.in)) {
 
-            Database db = new Database("MyDatabase");
+            Database db = new Database(DatabaseConfig.resolveDirectory());
             TablePrinter printer = new TablePrinter();
 
             boolean appRunning = true;

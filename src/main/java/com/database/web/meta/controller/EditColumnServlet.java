@@ -1,11 +1,11 @@
 package com.database.web.meta.controller;
 
 import java.io.IOException;
-import java.util.List;
+import java.util.Map;
 
 import com.database.engine.model.Database;
-import com.database.engine.model.Table;
 import com.database.engine.util.DatabaseHolder;
+import com.database.web.Json;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
@@ -13,7 +13,10 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-
+/*
+PUT /metadata/renameColumn
+{ "table": "employee", "oldColumn": "salary", "newColumn": "pay" }
+*/
 @WebServlet("/metadata/renameColumn")
 public class EditColumnServlet extends HttpServlet {
 
@@ -28,54 +31,14 @@ public class EditColumnServlet extends HttpServlet {
     protected void doPut(HttpServletRequest req, HttpServletResponse resp)
             throws IOException {
 
-        resp.setContentType("application/json");
+        Map<String, String> body = Json.readObject(req);
 
-        // Read JSON body
-        StringBuilder sb = new StringBuilder();
-        String line;
-
-        try (var reader = req.getReader()) {
-            while ((line = reader.readLine()) != null) {
-                sb.append(line);
-            }
-        }
-
-        String body = sb.toString();
-
-        if (body.isEmpty()) {
-            resp.setStatus(400);
-            resp.getWriter().write("{\"error\":\"Empty body\"}");
-            return;
-        }
-
-        String tableName = body.split("\"table\"\\s*:\\s*\"")[1].split("\"")[0];
-        String oldCol    = body.split("\"oldColumn\"\\s*:\\s*\"")[1].split("\"")[0];
-        String newCol    = body.split("\"newColumn\"\\s*:\\s*\"")[1].split("\"")[0];
-
-        if (tableName == null || oldCol == null || newCol == null) {
-            resp.setStatus(400);
-            resp.getWriter().write("{\"error\":\"Missing required fields\"}");
-            return;
-        }
-
-        Table table = db.getTable(tableName);
-        if (table == null) {
-            resp.setStatus(404);
-            resp.getWriter().write("{\"error\":\"Table not found\"}");
-            return;
-        }
-
-        List<String> cols = db.getMetaData().getColumns(tableName);
-
-        if (!cols.contains(oldCol)) {
-            resp.setStatus(404);
-            resp.getWriter().write("{\"error\":\"Column not found\"}");
-            return;
-        }
+        String tableName = Json.required(body.get("table"), "table");
+        String oldCol    = Json.required(body.get("oldColumn"), "oldColumn");
+        String newCol    = Json.required(body.get("newColumn"), "newColumn");
 
         db.renameColumn(tableName, oldCol, newCol);
 
-        resp.setStatus(200);
-        resp.getWriter().write("{\"success\":\"Column renamed\"}");
+        Json.ok(resp, "column renamed");
     }
 }

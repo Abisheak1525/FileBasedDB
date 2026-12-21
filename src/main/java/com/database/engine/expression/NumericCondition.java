@@ -2,6 +2,10 @@ package com.database.engine.expression;
 
 import com.database.engine.model.Row;
 
+/**
+ * Base class for numeric comparisons. Empty or non-numeric values never
+ * match (like SQL NULL) instead of throwing.
+ */
 public abstract class NumericCondition implements Condition {
 
     protected final int columnIndex;
@@ -12,7 +16,16 @@ public abstract class NumericCondition implements Condition {
         this.value = value;
     }
 
+    /** The row's value as a number, or NaN when empty or not numeric. */
     protected double getRowValue(Row row) {
-        return Double.parseDouble(row.get(columnIndex));
+        String raw = row.get(columnIndex);
+        if (raw == null || raw.isBlank()) {
+            return Double.NaN;
+        }
+        try {
+            return Double.parseDouble(raw.trim());
+        } catch (NumberFormatException e) {
+            return Double.NaN;
+        }
     }
 }
