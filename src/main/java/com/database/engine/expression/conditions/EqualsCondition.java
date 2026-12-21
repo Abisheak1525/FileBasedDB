@@ -15,6 +15,7 @@ public class EqualsCondition implements Condition{
 
     @Override
     public boolean matches(Row row){
-        return row.get(colIndex).equals(expectedValue);
+        String v = row.get(colIndex);
+        return v != null && v.equals(expectedValue);
     }
 }

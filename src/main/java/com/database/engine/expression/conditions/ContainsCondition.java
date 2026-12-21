@@ -14,7 +14,8 @@ public class ContainsCondition implements Condition{
 
     @Override
     public boolean matches(Row row) {
-        return row.get(columnIndex).contains(expectedValue);
+        String v = row.get(columnIndex);
+        return v != null && v.contains(expectedValue);
     }
     
 }

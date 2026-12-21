@@ -1,11 +1,14 @@
 package com.database.web.meta.controller;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.database.engine.model.Database;
-import com.database.engine.model.Table;
 import com.database.engine.util.DatabaseHolder;
+import com.database.web.Json;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
@@ -13,6 +16,14 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+/*
+GET /metadata?table=employee
+{
+  "columns": [ { "name": "id", "type": "int" }, ... ],
+  "pk": "id",                                   (null when none is defined)
+  "fk": { "dept_id": { "table": "department", "column": "id" } }
+}
+*/
 @WebServlet("/metadata")
 public class ReadMeta extends HttpServlet {
 
@@ -27,77 +38,32 @@ public class ReadMeta extends HttpServlet {
     protected void doGet(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
 
-        resp.setContentType("application/json");
+        String tableName = Json.required(req.getParameter("table"), "table parameter");
 
-        String tableName = req.getParameter("table");
-
-        if (tableName == null || tableName.isBlank()) {
-            resp.setStatus(400);
-            resp.getWriter().write("{\"error\":\"table parameter required\"}");
-            return;
-        }
-
-        /* ---------- TABLE EXISTS ---------- */
-        Table table = db.getTable(tableName);
-        if (table == null) {
-            resp.setStatus(404);
-            resp.getWriter().write("{\"error\":\"table not found\"}");
-            return;
-        }
+        db.getTable(tableName);
 
         List<String> columns     = db.getColumns(tableName);
         List<String> columnTypes = db.getColumnTypes(tableName);
 
-        if (columns.size() != columnTypes.size()) {
-            resp.setStatus(500);
-            resp.getWriter().write("{\"error\":\"schema corrupted\"}");
-            return;
-        }
-
-        String primaryKey = db.getPrimaryKey(tableName);
-        if (primaryKey == null) {
-            resp.setStatus(500);
-            resp.getWriter().write("{\"error\":\"primary key not defined\"}");
-            return;
-        }
-
-        List<List<String>> foreignKeys = db.getForeginKeys(tableName);
-
-        /* ---------- BUILD JSON ---------- */
-        StringBuilder sb = new StringBuilder();
-        sb.append("{");
-
-        /* columns */
-        sb.append("\"columns\":[");
+        List<Map<String, String>> columnList = new ArrayList<>();
         for (int i = 0; i < columns.size(); i++) {
-            sb.append("{")
-              .append("\"name\":\"").append(columns.get(i)).append("\",")
-              .append("\"type\":\"").append(columnTypes.get(i)).append("\"")
-              .append("}");
-            if (i < columns.size() - 1) sb.append(",");
+            Map<String, String> c = new LinkedHashMap<>();
+            c.put("name", columns.get(i));
+            c.put("type", columnTypes.get(i));
+            columnList.add(c);
         }
-        sb.append("],");
 
-        /* primary key */
-        sb.append("\"pk\":\"").append(primaryKey).append("\",");
-
-        /* foreign keys */
-        sb.append("\"fk\":{");
-        for (int i = 0; i < foreignKeys.size(); i++) {
-            List<String> fk = foreignKeys.get(i);
+        Map<String, Map<String, String>> fkMap = new LinkedHashMap<>();
+        for (List<String> fk : db.getForeginKeys(tableName)) {
             // fk = [column, refTable, refColumn]
-
-            sb.append("\"").append(fk.get(0)).append("\":{")
-              .append("\"table\":\"").append(fk.get(1)).append("\",")
-              .append("\"column\":\"").append(fk.get(2)).append("\"")
-              .append("}");
-
-            if (i < foreignKeys.size() - 1) sb.append(",");
+            fkMap.put(fk.get(0), Map.of("table", fk.get(1), "column", fk.get(2)));
         }
-        sb.append("}");
 
-        sb.append("}");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("columns", columnList);
+        result.put("pk", db.getPrimaryKey(tableName));
+        result.put("fk", fkMap);
 
-        resp.getWriter().write(sb.toString());
+        Json.write(resp, HttpServletResponse.SC_OK, result);
     }
 }

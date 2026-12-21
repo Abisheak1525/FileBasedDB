@@ -6,17 +6,30 @@ let rowsPerPage = 20;
 let fullTableData = null;
 document.getElementById("addRowBtn").disabled = true;
 
+// Pressing Enter in a single-field modal form would otherwise submit the
+// form and reload the page.
+document.getElementById("insertForm").addEventListener("submit", e => e.preventDefault());
+
 function loadDataPageTables() {
-    fetch("tables")
-        .then(res => res.json())
+    fetchJson("tables")
         .then(tables => {
             const list = document.getElementById("tableList");
             list.innerHTML = "";
+
+            if (currentTable && !tables.includes(currentTable)) {
+                // The table was deleted or renamed on the Meta tab.
+                currentTable = null;
+                fullTableData = null;
+                document.getElementById("tableData").innerHTML = "";
+                document.getElementById("pagination").innerHTML = "";
+                document.getElementById("addRowBtn").disabled = true;
+            }
 
             tables.forEach(table => {
                 const btn = document.createElement("button");
                 btn.textContent = table;
                 btn.className = "table-item";
+                if (table === currentTable) btn.classList.add("active");
 
                 btn.addEventListener("click", () => {
                     selectTableForData(table, btn);
@@ -24,7 +37,8 @@ function loadDataPageTables() {
 
                 list.appendChild(btn);
             });
-        });
+        })
+        .catch(err => alert("Could not load tables: " + err.message));
 }
 
 function selectTableForData(tableName, button) {
@@ -37,21 +51,47 @@ function selectTableForData(tableName, button) {
 
     document.getElementById("addRowBtn").disabled = false;
 
-    const dataDiv = document.getElementById("tableData");
+    loadTableData(1);
+}
 
-    fetch(`/engine-1.0.0/data?table=${tableName}`)
-        .then(res => res.json())
+// Fetches the current table and shows `page` (clamped to the last page).
+function loadTableData(page) {
+    if (!currentTable) return;
+
+    fetchJson(`data?table=${encodeURIComponent(currentTable)}`)
         .then(data => {
             fullTableData = data;
-            currentPage = 1;
+            currentPage = page;
             renderEditableTablePage();
-        });
+        })
+        .catch(err => alert("Could not load data: " + err.message));
+}
+
+function primaryKeyOf(data) {
+    return data && data.pk ? data.pk : (data && data.schema ? data.schema[0] : null);
+}
+
+// The primary key is generated (max + 1) only when it is an int column.
+function isAutoIdTable(data) {
+    const pk = primaryKeyOf(data);
+    const idx = data.schema.indexOf(pk);
+    return idx >= 0 && data.types && data.types[idx] === "int";
+}
+
+// Highest numeric id over ALL rows, not just the visible page.
+function computeMaxId(data) {
+    const pkIdx = Math.max(0, data.schema.indexOf(primaryKeyOf(data)));
+    let max = 0;
+    data.rows.forEach(r => {
+        const id = Number(r[pkIdx]);
+        if (!isNaN(id) && id > max) max = id;
+    });
+    return max;
 }
 
 
 document.addEventListener("blur", e => {
-    
-    if (!(e.target instanceof Element)) return;
+
     if (!e.target.matches("[contenteditable]")) return;
 
     const cell = e.target;
@@ -69,27 +109,29 @@ document.addEventListener("blur", e => {
     }
 
     const payload = {
-        table: currentTable,      
+        table: currentTable,
         where: { id: rowId },
         set: { [column]: current }
     };
 
-    fetch("/engine-1.0.0/update", {
+    fetchJson("update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
     })
-    .then(res => {
-        if (!res.ok) throw new Error("Update failed");
-        return res.json();
-    })
     .then(() => {
         cell.dataset.original = current;
         cell.classList.remove("edited");
+        // keep the cached copy in sync so paging does not show the old value
+        const colIdx = fullTableData.schema.indexOf(column);
+        const pkIdx = Math.max(0, fullTableData.schema.indexOf(primaryKeyOf(fullTableData)));
+        const cached = fullTableData.rows.find(r => String(r[pkIdx]) === String(rowId));
+        if (cached && colIdx >= 0) cached[colIdx] = current;
     })
-    .catch(() => {
+    .catch(err => {
         cell.textContent = original;
-        alert("Update failed, reverted");
+        cell.classList.remove("edited");
+        alert("Update failed, reverted: " + err.message);
     });
 
 }, true);
@@ -97,7 +139,9 @@ document.addEventListener("blur", e => {
 function renderEditableTable(data) {
     const container = document.getElementById("tableData");
     container.innerHTML = "";
-    maxId = 0;
+
+    const pk = primaryKeyOf(data);
+    const pkIdx = Math.max(0, data.schema.indexOf(pk));
 
     const table = document.createElement("table");
     table.className = "editable-table";
@@ -122,31 +166,28 @@ function renderEditableTable(data) {
 
     data.rows.forEach(row => {
 
-        if (!row || row.length === 0 || row[0] == null) return;
-
-        const id = Number(row[0]);
-        if (!isNaN(id) && id > maxId) {
-            maxId = id;
-        }
+        if (!row || row.length === 0 || row[pkIdx] == null) return;
 
         const tr = document.createElement("tr");
-        tr.dataset.rowId = row[0];
+        tr.dataset.rowId = row[pkIdx];
 
         data.schema.forEach((col, i) => {
             const td = document.createElement("td");
-            td.textContent = row[i];
+            const value = row[i] == null ? "" : row[i];
+            td.textContent = value;
             td.dataset.column = col;
-            td.dataset.original = row[i];
+            td.dataset.original = value;
 
-            if (col === "id") {
-                    td.contentEditable = "false";
-                    td.classList.add("readonly");
-                } else {
-                    td.contentEditable = "true";
-                }
+            if (col === pk) {
+                // the primary key identifies the row; it is not edited inline
+                td.contentEditable = "false";
+                td.classList.add("readonly");
+            } else {
+                td.contentEditable = "true";
+            }
 
-                tr.appendChild(td);
-            });
+            tr.appendChild(td);
+        });
 
         const actionTd = document.createElement("td");
         const delBtn = document.createElement("button");
@@ -171,47 +212,42 @@ function renderEditableTable(data) {
 function deleteRow(rowId) {
 
     if (!currentTable) return;
-    console.log("deletd clicked!!!!!!")
+    console.log("delete clicked!!!!!!")
 
-    // const ok = confirm(`Delete row with id ${rowId}?`);
-    // if (!ok) return;
-
-    fetch("/engine-1.0.0/delete", {
-        method: "POST", 
+    fetchJson("delete", {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             table: currentTable,
             id: rowId
         })
     })
-    .then(res => {
-        if (!res.ok) throw new Error("Delete failed");
-        return res.json();
-    })
     .then(() => {
+        const pkIdx = Math.max(0, fullTableData.schema.indexOf(primaryKeyOf(fullTableData)));
         fullTableData.rows = fullTableData.rows.filter(
-            r => String(r[0]) !== String(rowId)
+            r => String(r[pkIdx]) !== String(rowId)
         );
         renderEditableTablePage();
     })
-    .catch(() => {
-        alert("Delete failed");
+    .catch(err => {
+        alert("Delete failed: " + err.message);
     });
 }
 
-function buildInsertForm(schema) {
+// `schema` is the /schema response: [{ name, type: "INTEGER" | "STRING" }]
+function buildInsertForm(schema, skipColumn) {
     const form = document.getElementById("insertForm");
     form.innerHTML = "";
 
     schema.forEach(col => {
-        if (col.name === "id") return;
+        if (col.name === skipColumn) return;
 
         const input = document.createElement("input");
         input.name = col.name;
-        input.required = true;
         input.placeholder = col.name;
 
-        input.type = col.type === "INT" ? "number" : "text";
+        input.type = col.type === "INTEGER" ? "number" : "text";
+        if (input.type === "number") input.step = "1";
 
         const br = document.createElement("br");
         form.appendChild(input);
@@ -233,12 +269,12 @@ document.getElementById("addRowBtn").addEventListener("click", () => {
 });
 
 function openInsertModal() {
-    if (!currentTable) return;
+    if (!currentTable || !fullTableData) return;
 
-    fetch(`/engine-1.0.0/schema?table=${currentTable}`)
-        .then(res => res.json())
+    fetchJson(`schema?table=${encodeURIComponent(currentTable)}`)
         .then(schema => {
-            buildInsertForm(schema);
+            const autoId = isAutoIdTable(fullTableData);
+            buildInsertForm(schema, autoId ? primaryKeyOf(fullTableData) : null);
 
             document.getElementById("insertTitle").textContent =
                 `Add Row to ${currentTable}`;
@@ -247,7 +283,8 @@ function openInsertModal() {
             document.getElementById("insertSubmit").hidden = true;
 
             document.getElementById("insertModal").classList.remove("hidden");
-        });
+        })
+        .catch(err => alert("Could not load schema: " + err.message));
 }
 
 document.getElementById("insertRowSubmit").onclick = e => {
@@ -260,61 +297,60 @@ document.getElementById("insertRowSubmit").onclick = e => {
         if (el.name) values[el.name] = el.value;
     });
 
-    const newId = maxId + 1;
+    if (isAutoIdTable(fullTableData)) {
+        values[primaryKeyOf(fullTableData)] = computeMaxId(fullTableData) + 1;
+    }
 
-    fetch("/engine-1.0.0/insert", {
+    fetchJson("insert", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
             table: currentTable,
-            values: {
-                id: newId,
-                ...values
-            }
+            values
         })
     })
-    .then(res => {
-        if (!res.ok) throw new Error();
+    .then(() => {
         closeInsertModal();
         reloadCurrentTable();
     })
-    .catch(() => alert("Insert failed"));
+    .catch(err => alert("Insert failed: " + err.message));
 };
 
 function reloadCurrentTable() {
-    if (!currentTable) return;
+    // show the last page, where the new row was appended
+    loadTableData(Number.MAX_SAFE_INTEGER);
+}
 
-    fetch(`/engine-1.0.0/data?table=${currentTable}`)
-        .then(res => res.json())
-        .then(data =>{
-            fullTableData = data;
-            currentPage = 1;
-            renderEditableTablePage();
-        });
+function totalPagesOf(data) {
+    return Math.max(1, Math.ceil(data.rows.length / rowsPerPage));
 }
 
 function renderEditableTablePage(){
+    currentPage = Math.min(Math.max(1, currentPage), totalPagesOf(fullTableData));
+    maxId = computeMaxId(fullTableData);
+
     const start = (currentPage - 1) * rowsPerPage;
     const end = start + rowsPerPage;
 
     const pageData = {
         schema: fullTableData.schema,
+        types: fullTableData.types,
+        pk: fullTableData.pk,
         rows: fullTableData.rows.slice(start, end)
     }
     renderEditableTable(pageData);
-    renderPaginagtionControls();
+    renderPaginationControls();
 }
 
-function renderPaginagtionControls() {
+function renderPaginationControls() {
     const pagination = document.getElementById("pagination");
     pagination.innerHTML = "";
 
-    const totalRows = fullTableData.rows.length;
-    const totalPages = Math.ceil(totalRows / rowsPerPage);
+    const totalPages = totalPagesOf(fullTableData);
 
     const prev = document.createElement("button");
     prev.textContent = "Prev";
-    prev.disabled = currentPage === 1;
+    prev.disabled = currentPage <= 1;
     prev.onclick = () => {
         currentPage--;
         renderEditableTablePage();
@@ -322,7 +358,7 @@ function renderPaginagtionControls() {
 
     const next = document.createElement("button");
     next.textContent = "Next";
-    next.disabled = currentPage === totalPages;
+    next.disabled = currentPage >= totalPages;
     next.onclick = () => {
         currentPage++;
         renderEditableTablePage();
@@ -346,12 +382,13 @@ document.addEventListener("keydown", e => {
 
     if (e.key === "Enter") {
         e.preventDefault();
-        e.target.blur(); 
+        e.target.blur();
     }
 
-    if(e.key === "Escape"){
+    if (e.key === "Escape") {
         e.preventDefault();
         e.target.textContent = e.target.dataset.original;
+        e.target.classList.remove("edited");
         e.target.blur();
     }
 

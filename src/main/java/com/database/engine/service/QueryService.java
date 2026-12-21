@@ -42,15 +42,15 @@ public class QueryService {
         return indexCondition(col, schema, i -> new EndsWithCondition(i, val));
     }
 
-    public Condition greaterThan(String col, int val, List<String> schema) {
+    public Condition greaterThan(String col, double val, List<String> schema) {
         return indexCondition(col, schema, i -> new NumericGreaterThanCondition(i, val));
     }
 
-    public Condition lessThan(String col, int val, List<String> schema) {
+    public Condition lessThan(String col, double val, List<String> schema) {
         return indexCondition(col, schema, i -> new NumericLessThanCondition(i, val));
     }
 
-    public Condition numericEquals(String col, int val, List<String> schema) {
+    public Condition numericEquals(String col, double val, List<String> schema) {
         return indexCondition(col, schema, i -> new NumericEqualsCondition(i, val));
     }
 
@@ -82,11 +82,11 @@ public class QueryService {
         return meta.getColumnIndex(table, col);
     }
 
-    public Condition greaterThanEquals(String col, int val, List<String> schema) {
+    public Condition greaterThanEquals(String col, double val, List<String> schema) {
         return indexCondition(col, schema, i -> new NumericGreaterThanOrEqualsCondition(i, val));
     }
 
-    public Condition lessThanEquals(String col, int val, List<String> schema) {
+    public Condition lessThanEquals(String col, double val, List<String> schema) {
         return indexCondition(col, schema, i -> new NumericLessThanOrEqualCondition(i, val));
     }
 }

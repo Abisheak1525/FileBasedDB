@@ -5,12 +5,18 @@ import java.util.Map;
 
 import com.database.engine.model.Database;
 import com.database.engine.util.DatabaseHolder;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.database.web.Json;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
-import jakarta.servlet.http.*;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
+/*
+PUT /metadata/renameTable
+{ "oldTable": "interns", "newTable": "trainees" }
+*/
 @WebServlet("/metadata/renameTable")
 public class RenameTableServlet extends HttpServlet {
 
@@ -25,30 +31,13 @@ public class RenameTableServlet extends HttpServlet {
     protected void doPut(HttpServletRequest req, HttpServletResponse resp)
             throws IOException {
 
-        resp.setContentType("application/json");
+        Map<String, String> body = Json.readObject(req);
 
-        ObjectMapper mapper = new ObjectMapper();
-        Map<String, String> body =
-                mapper.readValue(req.getReader(), Map.class);
-
-        String oldTable = body.get("oldTable");
-        String newTable = body.get("newTable");
-
-        if (oldTable == null || newTable == null) {
-            resp.setStatus(400);
-            resp.getWriter().write("{\"error\":\"Missing fields\"}");
-            return;
-        }
-
-        if (db.getTable(oldTable) == null) {
-            resp.setStatus(404);
-            resp.getWriter().write("{\"error\":\"Table not found\"}");
-            return;
-        }
+        String oldTable = Json.required(body.get("oldTable"), "oldTable");
+        String newTable = Json.required(body.get("newTable"), "newTable");
 
         db.renameTable(oldTable, newTable);
 
-        resp.setStatus(200);
-        resp.getWriter().write("{\"success\":\"Table renamed\"}");
+        Json.ok(resp, "table renamed");
     }
 }

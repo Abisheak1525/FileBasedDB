@@ -15,6 +15,7 @@ public class EndsWithCondition implements Condition {
 
     @Override
     public boolean matches(Row row) {
-        return row.get(columnIndex).endsWith(value);
+        String v = row.get(columnIndex);
+        return v != null && v.endsWith(value);
     }
 }

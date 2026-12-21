@@ -76,30 +76,33 @@ public class AggregateStage implements QueryStage {
 
     private String evaluateAggregate( AggregateSpec spec, List<Row> rows, List<String> schema) {
 
-        return switch (spec.type) {
+        if (spec.type == AggregateSpec.Type.COUNT) {
+            return String.valueOf(agg.count(rows));
+        }
 
-            case COUNT ->
-                String.valueOf(agg.count(rows));
+        int idx = ColumnResolver.resolve(schema, spec.column);
+        try {
+            return switch (spec.type) {
+                case SUM -> String.valueOf(agg.sum(rows, idx));
+                case AVG -> formatNumber(agg.avg(rows, idx));
+                case MIN -> formatNumber(agg.min(rows, idx));
+                case MAX -> formatNumber(agg.max(rows, idx));
+                default -> throw new IllegalStateException("Unexpected aggregate: " + spec.type);
+            };
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(
+                    spec.type + " needs a numeric column, but " + spec.column + " has non-numeric values");
+        }
+    }
 
-            case SUM -> {
-                int idx = ColumnResolver.resolve(schema, spec.column);
-                yield String.valueOf(agg.sum(rows, idx));
-            }
-
-            case AVG -> {
-                int idx = ColumnResolver.resolve(schema, spec.column);
-                yield String.valueOf(agg.avg(rows, idx));
-            }
-
-            case MIN -> {
-                int idx = ColumnResolver.resolve(schema, spec.column);
-                yield String.valueOf(agg.min(rows, idx));
-            }
-
-            case MAX -> {
-                int idx = ColumnResolver.resolve(schema, spec.column);
-                yield String.valueOf(agg.max(rows, idx));
-            }
-        };
+    /** Whole numbers without ".0"; empty when there were no values (infinite). */
+    private static String formatNumber(double value) {
+        if (Double.isInfinite(value) || Double.isNaN(value)) {
+            return "";
+        }
+        if (value == Math.rint(value) && Math.abs(value) < 1e15) {
+            return String.valueOf((long) value);
+        }
+        return String.valueOf(value);
     }
 }

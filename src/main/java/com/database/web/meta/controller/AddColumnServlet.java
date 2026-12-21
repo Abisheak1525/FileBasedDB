@@ -1,12 +1,11 @@
 package com.database.web.meta.controller;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.util.Map;
 
 import com.database.engine.model.Database;
 import com.database.engine.util.DatabaseHolder;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.database.web.Json;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
@@ -14,11 +13,18 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+/*
+POST /metadata/column
+{ "table": "employee", "column": "bonus", "type": "int",
+  "refTable": "", "refColumn": "" }      reference fields optional (both or neither)
+
+201 { "status": "column added" }
+400 { "error": "..." }
+*/
 @WebServlet("/metadata/column")
 public class AddColumnServlet extends HttpServlet {
 
     private Database db;
-    private final ObjectMapper mapper = new ObjectMapper();
 
     @Override
     public void init() throws ServletException {
@@ -29,101 +35,56 @@ public class AddColumnServlet extends HttpServlet {
     protected void doPost(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
 
-        resp.setContentType("application/json");
+        Map<String, String> body = Json.readObject(req);
 
-        BufferedReader reader = req.getReader();
-        @SuppressWarnings("unchecked")
-        Map<String, String> body = mapper.readValue(reader, Map.class);
-
-        String table     = body.get("table");
-        String column    = body.get("column");
-        String type      = body.get("type");
+        String table     = Json.required(body.get("table"), "Table");
+        String column    = Json.required(body.get("column"), "Column name");
+        String type      = Json.required(body.get("type"), "Type");
         String refTable  = body.get("refTable");
         String refColumn = body.get("refColumn");
 
-        /* ---------- BASIC VALIDATION ---------- */
-        if (isBlank(table) || isBlank(column) || isBlank(type)) {
-            resp.setStatus(400);
-            resp.getWriter().write(
-                "{\"error\":\"table, column and type are required\"}"
-            );
-            return;
+        boolean hasRefTable = !Json.isBlank(refTable);
+        boolean hasRefColumn = !Json.isBlank(refColumn);
+        if (hasRefTable != hasRefColumn) {
+            throw new IllegalArgumentException(
+                "Give both a reference table and a reference column, or neither");
         }
+        boolean hasFK = hasRefTable;
 
-        if (db.getTable(table) == null) {
-            resp.setStatus(404);
-            resp.getWriter().write(
-                "{\"error\":\"table not found\"}"
-            );
-            return;
-        }
+        db.getTable(table);
+        String normalizedType = Database.normalizeType(type);
 
-        /* ---------- COLUMN EXISTS CHECK ---------- */
-        if (db.getColumns(table).contains(column)) {
-            resp.setStatus(409);
-            resp.getWriter().write(
-                "{\"error\":\"column already exists\"}"
-            );
-            return;
-        }
-
-        /* ---------- FOREIGN KEY VALIDATION ---------- */
-        boolean hasFK = !isBlank(refTable) && !isBlank(refColumn);
+        /* ---------- FOREIGN KEY VALIDATION (before changing anything) ---------- */
+        String storedRefColumn = null;
         if (hasFK) {
-
-            // referenced table exists
-            if (db.getTable(refTable) == null) {
-                resp.setStatus(400);
-                resp.getWriter().write(
-                    "{\"error\":\"referenced table not found\"}"
-                );
-                return;
+            refTable = refTable.trim();
+            if (!db.tableExists(refTable)) {
+                throw new IllegalArgumentException("Referenced table not found: " + refTable);
             }
-
-            // referenced column exists
-            if (!db.getColumns(refTable).contains(refColumn)) {
-                resp.setStatus(400);
-                resp.getWriter().write(
-                    "{\"error\":\"referenced column not found\"}"
-                );
-                return;
+            for (String c : db.getColumns(refTable)) {
+                if (c.equalsIgnoreCase(refColumn.trim())) {
+                    storedRefColumn = c;
+                }
             }
-
-            // prevent PK being FK
-            String pk = db.getPrimaryKey(table);
-            if (column.equals(pk)) {
-                resp.setStatus(400);
-                resp.getWriter().write(
-                    "{\"error\":\"primary key cannot be a foreign key\"}"
-                );
-                return;
+            if (storedRefColumn == null) {
+                throw new IllegalArgumentException(
+                    "Referenced column not found: " + refTable + "." + refColumn.trim());
+            }
+            String refType = db.getColumnType(refTable, storedRefColumn);
+            String newType = normalizedType.equals("int") ? "INTEGER" : "STRING";
+            if (!refType.equals(newType)) {
+                throw new IllegalArgumentException("Type mismatch: " + refTable + "." + storedRefColumn
+                    + " is " + refType.toLowerCase() + " but the new column is " + normalizedType);
             }
         }
 
         /* ---------- APPLY CHANGES ---------- */
-        try {
-            // 1️⃣ Add column to schema
-            db.addColumn(table, column, type);
+        db.addColumn(table, column, normalizedType);
 
-            if (hasFK) {
-                resp.getWriter().write("found" + refColumn  + " " + refTable);
-                db.addForeignKey(table, column, refTable, refColumn);
-            }
-
-            resp.setStatus(201);
-            resp.getWriter().write(
-                "{\"status\":\"column added\"}"
-            );
-
-        } catch (IOException e) {
-            resp.setStatus(500);
-            resp.getWriter().write(
-                "{\"error\":\"failed to add column\"}"
-            );
+        if (hasFK) {
+            db.addForeignKey(table, column, refTable, storedRefColumn);
         }
-    }
 
-    private boolean isBlank(String s) {
-        return s == null || s.trim().isEmpty();
+        Json.write(resp, HttpServletResponse.SC_CREATED, Map.of("status", "column added"));
     }
 }

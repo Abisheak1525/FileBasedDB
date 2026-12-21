@@ -76,8 +76,12 @@ public class AutoJoinBuilder {
         TableConstraint left = meta.get(leftTable);
         TableConstraint right = meta.get(rightTable);
 
+        // A table without a constraint block simply has no foreign keys.
+        List<ForeignKey> leftFks = left == null ? List.of() : left.foreignKeys;
+        List<ForeignKey> rightFks = right == null ? List.of() : right.foreignKeys;
+
         // LEFT → RIGHT (FK)
-        for (ForeignKey fk : left.foreignKeys) {
+        for (ForeignKey fk : leftFks) {
             if (fk.refTable.equals(rightTable)) {
                 if (fk.column == null || fk.refColumn == null) {
                     throw new IllegalStateException(
@@ -101,18 +105,19 @@ public class AutoJoinBuilder {
         }
 
         // RIGHT → LEFT (FK)
-        for (ForeignKey fk : right.foreignKeys) {
+        for (ForeignKey fk : rightFks) {
             if (fk.refTable.equals(leftTable)) {
 
                 if (fk.column == null || fk.refColumn == null) {
                     throw new IllegalStateException(
-                        "Invalid FK definition in table: " + leftTable
+                        "Invalid FK definition in table: " + rightTable
                     );
                 }
-                
+
+                // right.fk.column references left.fk.refColumn (not necessarily the PK)
                 int leftIdx = ColumnResolver.resolve(
                         currentSchema,
-                        leftTable + "." + left.primaryKey);
+                        leftTable + "." + fk.refColumn);
 
                 int rightIdx = ColumnResolver.resolve(
                         db.getColumns(rightTable), fk.column);

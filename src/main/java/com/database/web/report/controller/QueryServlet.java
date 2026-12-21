@@ -2,9 +2,12 @@ package com.database.web.report.controller;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import com.database.engine.expression.AggregateSpec;
 import com.database.engine.expression.AutoJoinBuilder;
@@ -26,6 +29,7 @@ import com.database.engine.stage.JoinStage;
 import com.database.engine.stage.OrderByStage;
 import com.database.engine.stage.WhereStage;
 import com.database.engine.util.DatabaseHolder;
+import com.database.web.Json;
 import com.database.web.report.ConditionBuilder;
 import com.database.web.report.MeasureMapper;
 import com.database.web.report.WebQueryRequest;
@@ -57,27 +61,25 @@ public class QueryServlet extends HttpServlet {
     protected void doPost(HttpServletRequest req, HttpServletResponse resp)
             throws ServletException, IOException {
 
-        resp.setContentType("application/json");
+        WebQueryRequest query = mapper.readValue(req.getInputStream(), WebQueryRequest.class);
 
-        WebQueryRequest query;
-        try {
-            query = mapper.readValue(req.getInputStream(), WebQueryRequest.class);
-        } catch (IOException e) {
-            resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-            resp.getWriter().write("{ \"error\": \"Invalid JSON request\" }");
-            return;
+        if (query == null || query.getBaseTable() == null || query.getBaseTable().isBlank()) {
+            throw new IllegalArgumentException("Base table is required");
         }
 
-        if (query.getBaseTable() == null || query.getBaseTable().isBlank()) {
-            resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-            resp.getWriter().write("{ \"error\": \"Base table is required\" }");
-            return;
+        if (query.getFilters() == null) {
+            query.setFilters(List.of());
         }
 
         // ---------- PLAN (FROM + JOIN ONLY) ----------
         QueryPlan plan = new QueryPlan().from(query.getBaseTable());
 
-        Set<String> tables = new LinkedHashSet<>(query.getTables());
+        // The base table must be the first table the join builder sees.
+        Set<String> tables = new LinkedHashSet<>();
+        tables.add(query.getBaseTable());
+        if (query.getTables() != null) {
+            tables.addAll(query.getTables());
+        }
         if (tables.size() > 1) {
 
             ConstraintMetaManager meta = db.getConstraintMeta();
@@ -187,56 +189,30 @@ public class QueryServlet extends HttpServlet {
                     ctx.schema);
         }
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("{\n");
-
-        // schema
-        sb.append("\"schema\":[");
-
-        for (int i = 0; i < ctx.schema.size(); i++) {
-            sb.append("\"").append(ctx.schema.get(i)).append("\"");
-            if (i < ctx.schema.size() - 1)
-                sb.append(",");
-        }
-
-        sb.append("],");
-
-        // rows
-        sb.append("\"rows\":[");
-
-        for (int i = 0; i < ctx.rows.size(); i++) {
-            List<String> values = ctx.rows.get(i).getValues();
-            sb.append("[");
-
-            for (int j = 0; j < values.size(); j++) {
-                String v = values.get(j);
-
-                if (v.matches("-?\\d+(\\.\\d+)?")) {
-                    sb.append(v);
+        // Values that are canonical numbers are sent as JSON numbers, the
+        // rest as strings (e.g. "007" stays a string). Jackson escapes text.
+        List<List<Object>> rows = new ArrayList<>();
+        for (Row row : ctx.rows) {
+            List<Object> values = new ArrayList<>();
+            for (String v : row.getValues()) {
+                if (v != null && NUMBER.matcher(v).matches()) {
+                    values.add(new java.math.BigDecimal(v));
                 } else {
-                    sb.append("\"").append(v).append("\"");
+                    values.add(v);
                 }
-
-                if (j < values.size() - 1)
-                    sb.append(",");
             }
-
-            sb.append("]");
-            if (i < ctx.rows.size() - 1)
-                sb.append(",");
+            rows.add(values);
         }
 
-        sb.append("],");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("schema", ctx.schema);
+        result.put("rows", rows);
+        result.put("meta", Map.of("rowCount", ctx.rows.size()));
 
-        // meta
-        sb.append("  \"meta\": {\n");
-        sb.append("    \"rowCount\": ").append(ctx.rows.size()).append("\n");
-        sb.append("  }\n");
-
-        sb.append("}");
-
-        resp.getWriter().write(sb.toString());
+        Json.write(resp, HttpServletResponse.SC_OK, result);
     }
+
+    private static final Pattern NUMBER = Pattern.compile("-?(0|[1-9]\\d{0,14})(\\.\\d+)?");
 
     private List<String> extractGroupByColumns(WebQueryRequest query) {
 

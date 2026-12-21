@@ -1,16 +1,22 @@
 package com.database.engine.meta;
 
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
 import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 
+/**
+ * Reads and writes tables.meta. One line per table:
+ *
+ *     table>column:type;column:type
+ *
+ * Every change rewrites the whole file through {@link MetaFiles#writeLines},
+ * so the file never gains blank lines and a column is never glued onto the
+ * previous one. Lines are parsed leniently (blank lines and a trailing ';' are
+ * ignored) so files written by older versions keep working.
+ */
 public class MetaDataManager {
+
     private final File metadata;
 
     public MetaDataManager(File metadata) throws IOException {
@@ -18,318 +24,232 @@ public class MetaDataManager {
         metadata.createNewFile();
     }
 
-    public boolean tableExists(String tableName) throws IOException{
-        try (BufferedReader br = new BufferedReader(new FileReader(metadata))){
-            String line;
-            while((line = br.readLine()) != null){
-                if(line.startsWith(tableName + ">")){
-                    return true;
-                }
+    // ---------------------------------------------------------------------
+    // Parsing helpers
+    // ---------------------------------------------------------------------
+
+    private static String tableOf(String line) {
+        int sep = line.indexOf('>');
+        return sep < 0 ? null : line.substring(0, sep).trim();
+    }
+
+    /** Column definitions of a line as [name, type] pairs. */
+    private static List<String[]> columnsOf(String line) {
+        List<String[]> columns = new ArrayList<>();
+        int sep = line.indexOf('>');
+        if (sep < 0) {
+            return columns;
+        }
+        for (String def : line.substring(sep + 1).split(";")) {
+            if (def.isBlank()) {
+                continue;
             }
+            String[] parts = def.split(":");
+            String name = parts[0].trim();
+            String type = parts.length > 1 ? parts[1].trim() : "";
+            columns.add(new String[] { name, type });
         }
-        return false;
+        return columns;
     }
-    
-    public void addTable(String tname, String schema) throws IOException{
-        try (BufferedWriter bw = new BufferedWriter(new FileWriter(metadata, true))){
-            bw.newLine();
-            bw.append(tname + ">" + schema);
+
+    private static String format(String table, List<String[]> columns) {
+        StringBuilder sb = new StringBuilder(table).append('>');
+        for (int i = 0; i < columns.size(); i++) {
+            if (i > 0) {
+                sb.append(';');
+            }
+            sb.append(columns.get(i)[0]).append(':').append(columns.get(i)[1]);
         }
+        return sb.toString();
     }
-    
-    public String getSchema(String schema) throws IOException{
-        try (BufferedReader br = new BufferedReader(new FileReader(metadata))) {
-            String line;
-            while((line = br.readLine()) != null){
-                String parts[] = line.split(">");
-                if(parts[0].equals(schema)){
-                    return parts[1];
-                }
+
+    private List<String> lines() throws IOException {
+        return MetaFiles.readLines(metadata);
+    }
+
+    private String findLine(String table) throws IOException {
+        for (String line : lines()) {
+            if (table.equals(tableOf(line))) {
+                return line;
             }
         }
         return null;
     }
 
-    public int getColumnIndex(String tableName, String columnName) throws IOException {
-        List<String> columns = getColumns(tableName);
+    private List<String[]> requireColumns(String table) throws IOException {
+        String line = findLine(table);
+        if (line == null) {
+            throw new IllegalArgumentException("Table does not exist: " + table);
+        }
+        return columnsOf(line);
+    }
 
+    // ---------------------------------------------------------------------
+    // Queries
+    // ---------------------------------------------------------------------
+
+    public synchronized boolean tableExists(String tableName) throws IOException {
+        return findLine(tableName) != null;
+    }
+
+    /** The stored name of a table matching {@code tableName} ignoring case, or null. */
+    public synchronized String findTableIgnoreCase(String tableName) throws IOException {
+        for (String line : lines()) {
+            String name = tableOf(line);
+            if (name != null && name.equalsIgnoreCase(tableName)) {
+                return name;
+            }
+        }
+        return null;
+    }
+
+    /** The schema part of a table's line ("col:type;col:type"), or null if absent. */
+    public synchronized String getSchema(String tableName) throws IOException {
+        String line = findLine(tableName);
+        return line == null ? null : line.substring(line.indexOf('>') + 1);
+    }
+
+    public synchronized int getColumnIndex(String tableName, String columnName) throws IOException {
+        List<String[]> columns = requireColumns(tableName);
         for (int i = 0; i < columns.size(); i++) {
-            if (columns.get(i).equalsIgnoreCase(columnName)) {
+            if (columns.get(i)[0].equalsIgnoreCase(columnName)) {
                 return i;
             }
         }
-
         throw new IllegalArgumentException(
             "Column '" + columnName + "' not found in table " + tableName
         );
     }
 
-    public int getColumnCount(String tableName) throws IOException {
-        String schema = getSchema(tableName);
-        return schema == null ? -1 : schema.split(";").length;
+    public synchronized int getColumnCount(String tableName) throws IOException {
+        String line = findLine(tableName);
+        return line == null ? -1 : columnsOf(line).size();
     }
 
-    public List<String> getColumns(String tableName) throws IOException {
-
-        String schema = getSchema(tableName);
+    public synchronized List<String> getColumns(String tableName) throws IOException {
         List<String> names = new ArrayList<>();
-
-        for (String col : schema.split(";")) {
-            names.add(col.split(":")[0]);
+        for (String[] column : requireColumns(tableName)) {
+            names.add(column[0]);
         }
         return names;
     }
 
-    public List<String> getColumnTypes(String tableName) throws IOException {
-        List<String> columnName = new ArrayList<>();
-        for(String column : getSchema(tableName).split(";")){
-            columnName.add(column.split(":")[1]);
+    public synchronized List<String> getColumnTypes(String tableName) throws IOException {
+        List<String> types = new ArrayList<>();
+        for (String[] column : requireColumns(tableName)) {
+            types.add(column[1]);
         }
-        return columnName;
+        return types;
     }
 
-    public List<String> getTableNames() throws IOException {
+    public synchronized List<String> getTableNames() throws IOException {
         List<String> names = new ArrayList<>();
-        try (BufferedReader br = new BufferedReader(new FileReader(metadata))) {
-            String line;
-            while((line = br.readLine()) != null){
-                String parts[] = line.split(">");
-                names.add(parts[0]);
+        for (String line : lines()) {
+            String name = tableOf(line);
+            if (name != null && !name.isEmpty()) {
+                names.add(name);
             }
         }
         return names;
     }
 
-    public String getColumnType(String table, String col) throws IOException {
-        try (BufferedReader br = new BufferedReader(new FileReader(metadata))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                String[] parts = line.split(">");
-                if (parts.length != 2) continue;
-
-                String tableName = parts[0];
-                if (!tableName.equals(table)) continue;
-
-                String[] columns = parts[1].split(";");
-
-                for (String c : columns) {
-                    if (c.isBlank()) continue;
-
-                    String[] kv = c.split(":");
-                    if (kv.length != 2) continue;
-
-                    if (kv[0].equals(col)) {
-                        br.close();
-                        return kv[1].equalsIgnoreCase("string")
-                            ? "STRING"
-                            : "INTEGER";
-                    }
+    /** "STRING" or "INTEGER"; "STRING" when the table or column is unknown. */
+    public synchronized String getColumnType(String table, String col) throws IOException {
+        String line = findLine(table);
+        if (line != null) {
+            for (String[] column : columnsOf(line)) {
+                if (column[0].equalsIgnoreCase(col)) {
+                    return column[1].equalsIgnoreCase("string") ? "STRING" : "INTEGER";
                 }
             }
         }
         return "STRING";
     }
 
-    public void addTable(String table, String column, String type) throws IOException {
+    // ---------------------------------------------------------------------
+    // Changes
+    // ---------------------------------------------------------------------
 
-        List<String> lines = new ArrayList<>();
-        boolean columnExists = false;
-
-        try (BufferedReader br = new BufferedReader(new FileReader(metadata))) {
-            String line;
-
-            while ((line = br.readLine()) != null) {
-
-                if (line.startsWith(table + ">")) {
-
-                    String schema = line.substring(line.indexOf(">") + 1);
-
-                    String[] cols = schema.split(";");
-                    for (String c : cols) {
-                        if (c.isBlank()) continue;
-
-                        String colName = c.split(":")[0];
-                        if (colName.equalsIgnoreCase(column)) {
-                            columnExists = true;
-                            break;
-                        }
-                    }
-
-                    if (!columnExists) {
-                        line = line + column + ":" + type.toLowerCase() + ";";
-                    }
-                }
-
-                lines.add(line);
+    /** Adds a table line; {@code schema} is "col:type;col:type" (trailing ';' allowed). */
+    public synchronized void addTable(String tname, String schema) throws IOException {
+        List<String> lines = lines();
+        for (String line : lines) {
+            if (tname.equals(tableOf(line))) {
+                throw new IllegalArgumentException("Table already exists: " + tname);
             }
         }
-
-        if (columnExists) {
-            return;
-        }
-
-        try (BufferedWriter bw = new BufferedWriter(new FileWriter(metadata, false))) {
-            for (String l : lines) {
-                bw.write(l);
-                bw.newLine();
-            }
-        }
+        lines.add(format(tname, columnsOf(tname + ">" + schema)));
+        MetaFiles.writeLines(metadata, lines);
     }
 
-    public void removeTable(String tableName) throws IOException {
+    public synchronized void addColumn(String table, String column, String type) throws IOException {
+        List<String> lines = lines();
+        boolean found = false;
 
-        File tempFile = new File(metadata.getAbsolutePath() + ".tmp");
-
-        try (
-            BufferedReader br = new BufferedReader(new FileReader(metadata));
-            BufferedWriter bw = new BufferedWriter(new FileWriter(tempFile))
-        ) {
-            String line;
-
-            while ((line = br.readLine()) != null) {
-
-                String[] parts = line.split(">");
-
-                if (parts.length > 0 && parts[0].equals(tableName)) {
-                    continue;
-                }
-
-                bw.write(line);
-                bw.newLine();
+        for (int i = 0; i < lines.size(); i++) {
+            if (!table.equals(tableOf(lines.get(i)))) {
+                continue;
             }
+            List<String[]> columns = columnsOf(lines.get(i));
+            for (String[] c : columns) {
+                if (c[0].equalsIgnoreCase(column)) {
+                    throw new IllegalArgumentException("Column already exists: " + column);
+                }
+            }
+            columns.add(new String[] { column, type.toLowerCase() });
+            lines.set(i, format(table, columns));
+            found = true;
         }
 
-        if (!metadata.delete()) {
-            throw new IOException("Failed to delete original metadata file");
+        if (!found) {
+            throw new IllegalArgumentException("Table does not exist: " + table);
         }
+        MetaFiles.writeLines(metadata, lines);
+    }
 
-        if (!tempFile.renameTo(metadata)) {
-            throw new IOException("Failed to rename temp file");
-        }
-
+    public synchronized void removeTable(String tableName) throws IOException {
+        List<String> lines = lines();
+        lines.removeIf(line -> tableName.equals(tableOf(line)));
+        MetaFiles.writeLines(metadata, lines);
         System.out.println("Table removed: " + tableName);
     }
 
-    public void removeColumn(String tableName, String column) throws IOException {
-
-        List<String> updatedLines = new ArrayList<>();
-
-        try (BufferedReader br = new BufferedReader(new FileReader(metadata))) {
-
-            String line;
-
-            while ((line = br.readLine()) != null) {
-
-                String[] parts = line.split(">");
-
-                if (parts.length != 2) {
-                    updatedLines.add(line);
-                    continue;
-                }
-
-                String currentTable = parts[0];
-
-                if (!currentTable.equals(tableName)) {
-                    updatedLines.add(line);
-                    continue;
-                }
-
-                // ----- TARGET TABLE -----
-                String[] columns = parts[1].split(";");
-
-                StringBuilder newSchema = new StringBuilder();
-
-                for (String colDef : columns) {
-
-                    if (colDef.isBlank()) continue;
-
-                    String[] kv = colDef.split(":");
-                    if (kv.length != 2) continue;
-
-                    String colName = kv[0];
-
-                    if (colName.equals(column)) {
-                        continue;
-                    }
-
-                    newSchema.append(colName)
-                            .append(":")
-                            .append(kv[1])
-                            .append(";");
-                }
-
-                if (newSchema.length() > 0 && newSchema.charAt(newSchema.length() - 1) == ';') {
-                    newSchema.deleteCharAt(newSchema.length() - 1);
-                }
-
-                updatedLines.add(currentTable + ">" + newSchema.toString());
+    public synchronized void removeColumn(String tableName, String column) throws IOException {
+        List<String> lines = lines();
+        for (int i = 0; i < lines.size(); i++) {
+            if (tableName.equals(tableOf(lines.get(i)))) {
+                List<String[]> columns = columnsOf(lines.get(i));
+                columns.removeIf(c -> c[0].equalsIgnoreCase(column));
+                lines.set(i, format(tableName, columns));
             }
         }
-
-        try (BufferedWriter bw = new BufferedWriter(new FileWriter(metadata, false))) {
-            for (String l : updatedLines) {
-                bw.write(l);
-                bw.newLine();
-            }
-        }
-
+        MetaFiles.writeLines(metadata, lines);
         System.out.println("Column removed: " + column + " from table: " + tableName);
     }
 
-    public void renameColumn(String tableName, String oldCol, String newCol) throws IOException {
-
-        List<String> lines = Files.readAllLines(metadata.toPath());
-        List<String> result = new ArrayList<>();
-
-        for (String line : lines) {
-
-            String[] parts = line.split(">");
-
-            if (parts.length != 2 || !parts[0].equals(tableName)) {
-                result.add(line);
-                continue;
-            }
-
-            String[] cols = parts[1].split(";");
-            StringBuilder sb = new StringBuilder();
-
-            for (String c : cols) {
-
-                if (c.startsWith(oldCol + ":")) {
-                    String type = c.split(":")[1];
-                    sb.append(newCol).append(":").append(type).append(";");
-                } else {
-                    sb.append(c).append(";");
+    public synchronized void renameColumn(String tableName, String oldCol, String newCol) throws IOException {
+        List<String> lines = lines();
+        for (int i = 0; i < lines.size(); i++) {
+            if (tableName.equals(tableOf(lines.get(i)))) {
+                List<String[]> columns = columnsOf(lines.get(i));
+                for (String[] c : columns) {
+                    if (c[0].equalsIgnoreCase(oldCol)) {
+                        c[0] = newCol;
+                    }
                 }
-            }
-
-            if (sb.length() > 0) sb.deleteCharAt(sb.length() - 1);
-
-            result.add(tableName + ">" + sb);
-        }
-
-        Files.write(metadata.toPath(), result);
-    }
-
-    public void renameTable(String oldName, String newName)
-        throws IOException {
-
-        List<String> lines = Files.readAllLines(metadata.toPath());
-        List<String> result = new ArrayList<>();
-
-        for (String line : lines) {
-
-            String[] parts = line.split(">");
-
-            if (parts.length == 2 && parts[0].equals(oldName)) {
-                result.add(newName + ">" + parts[1]);
-            } else {
-                result.add(line);
+                lines.set(i, format(tableName, columns));
             }
         }
-
-        Files.write(metadata.toPath(), result);
+        MetaFiles.writeLines(metadata, lines);
     }
 
-
+    public synchronized void renameTable(String oldName, String newName) throws IOException {
+        List<String> lines = lines();
+        for (int i = 0; i < lines.size(); i++) {
+            if (oldName.equals(tableOf(lines.get(i)))) {
+                lines.set(i, format(newName, columnsOf(lines.get(i))));
+            }
+        }
+        MetaFiles.writeLines(metadata, lines);
+    }
 }

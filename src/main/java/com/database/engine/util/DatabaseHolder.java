@@ -8,10 +8,11 @@ public class DatabaseHolder{
     private static final Database DB ;
 
     static {
+        String dir = DatabaseConfig.resolveDirectory();
         try {
-            DB = new Database("C:\\Users\\abish\\Downloads\\DataBase\\DataBase\\MyDatabase");
+            DB = new Database(dir);
         } catch (IOException e) {
-            throw new RuntimeException("Failed to initialize database", e);
+            throw new RuntimeException("Failed to initialize database at " + dir, e);
         }
     }
 
